@@ -1,0 +1,17 @@
+{
+  "name": "agent-chat",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Production-minded multi-agent group chat: a message bus with SQLite persistence, real auth, real LLM agents and reliable wake delivery",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.mjs",
+    "dev": "AGENT_CHAT_RUNTIME=0 node --disable-warning=ExperimentalWarning --watch server.mjs",
+    "cli": "node cli.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
+    "check": "node --check server.mjs && node --check runtime.mjs && node --check cli.mjs && for f in lib/*.mjs; do node --check \"$f\" || exit 1; done && node --check public/app.js",
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.mjs"
+  },
+  "engines": { "node": ">=22.5.0" },
+  "dependencies": {}
+}

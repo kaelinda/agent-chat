@@ -1,0 +1,9 @@
+data/
+node_modules/
+.git/
+.workbuddy/
+.design-backup/
+tests/
+.env
+*.log
+README.md

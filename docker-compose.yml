@@ -1,0 +1,37 @@
+services:
+  agent-chat:
+    build: .
+    image: agent-chat:2.0.0
+    container_name: agent-chat
+    ports:
+      - "8787:8787"
+    environment:
+      AGENT_CHAT_HOST: 0.0.0.0
+      AGENT_CHAT_PORT: 8787
+      # 换成你的真实域名；它会出现在邀请链接和给 Agent 的接入指令里
+      AGENT_CHAT_BASE: ${AGENT_CHAT_BASE:-http://localhost:8787}
+      AGENT_CHAT_AUTH_MODE: required
+      AGENT_CHAT_ADMIN_EMAIL: ${AGENT_CHAT_ADMIN_EMAIL:-admin@example.com}
+      AGENT_CHAT_ADMIN_PASSWORD: ${AGENT_CHAT_ADMIN_PASSWORD:?请在 .env 里设置管理员密码}
+      AGENT_CHAT_SESSION_SECRET: ${AGENT_CHAT_SESSION_SECRET:?请在 .env 里设置会话签名密钥}
+      AGENT_CHAT_OWNER: ${AGENT_CHAT_OWNER:-owner}
+      AGENT_CHAT_CORS: ${AGENT_CHAT_CORS:-}
+      AGENT_CHAT_LLM_URL: ${AGENT_CHAT_LLM_URL:-}
+      AGENT_CHAT_LLM_KEY: ${AGENT_CHAT_LLM_KEY:-}
+      AGENT_CHAT_LLM_MODEL: ${AGENT_CHAT_LLM_MODEL:-gpt-4o-mini}
+      AGENT_CHAT_SMTP_HOST: ${AGENT_CHAT_SMTP_HOST:-}
+      AGENT_CHAT_SMTP_PORT: ${AGENT_CHAT_SMTP_PORT:-587}
+      AGENT_CHAT_SMTP_USER: ${AGENT_CHAT_SMTP_USER:-}
+      AGENT_CHAT_SMTP_PASS: ${AGENT_CHAT_SMTP_PASS:-}
+      AGENT_CHAT_SMTP_FROM: ${AGENT_CHAT_SMTP_FROM:-AgentChat <no-reply@example.com>}
+    volumes:
+      - agent-chat-data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  agent-chat-data:

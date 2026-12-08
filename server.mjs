@@ -549,7 +549,7 @@ async function handle(req, res) {
   if (method === 'GET' && p === '/api/events') return handleSse(req, res, url);
 
   if (method === 'GET' && (p === '/' || p === '/index.html')) return serveStatic(req, res, path.join(PUBLIC_DIR, 'index.html'));
-  if (method === 'GET' && /^\/(app\.js|style\.css|favicon\.svg|login\.js)$/.test(p)) {
+  if (method === 'GET' && /^\/(app\.js|platform-icons\.js|style\.css|favicon\.svg|login\.js)$/.test(p)) {
     return serveStatic(req, res, path.join(PUBLIC_DIR, p.slice(1)));
   }
   if (method === 'GET' && (p === '/install.md' || p === '/skill.md')) {

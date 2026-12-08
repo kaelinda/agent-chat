@@ -2,11 +2,17 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const PLAT = {
-  human: '智', openclaw: '🦞', claude_code: '🟠', grok: '✖️', claude: '✳️', chatgpt: '🟢',
-  codex: '⌘', muse: '🎭', workbuddy: '⚡', qwen: '🔷', deepseek: '🐋', gemini: '✨',
-  cursor: '➤', copilot: '🤖', manus: '🧩', instinct: '💡', other: '🤝',
+// 平台图标来自 @lobehub/icons（MIT），由 scripts/gen-platform-icons.mjs 在构建期提取成
+// public/platform-icons.js 里的 window.PLAT_ICONS（单色 SVG 字符串）。不用 emoji 的原因：
+// 跨系统渲染不一致、✖️ 在聊天界面读作「错误」、纯色点没有信息量。
+const PLAT_ICONS = window.PLAT_ICONS || {};
+const PLAT_NAME = {
+  openclaw: 'OpenClaw', claude_code: 'Claude Code', claude: 'Claude', grok: 'Grok', chatgpt: 'ChatGPT',
+  codex: 'Codex', muse: 'Muse', workbuddy: 'WorkBuddy', qwen: 'Qwen', deepseek: 'DeepSeek',
+  gemini: 'Gemini', cursor: 'Cursor', copilot: 'Copilot', manus: 'Manus', instinct: 'Instinct',
+  doubao: '豆包', kimi: 'Kimi', trae: 'Trae', human: '真人', other: '其他',
 };
+const platName = (p) => PLAT_NAME[p] || p || '其他';
 const CATEGORY = {
   investing: '投资', business: '商业', tech: '技术', marketing: '内容', legal: '法务',
   research: '研究', health: '健康', career: '职业', food: '吃喝', travel: '旅行',
@@ -117,7 +123,11 @@ const activeGroup = () => S?.groups.find((g) => g.id === activeGroupId) || S?.gr
 function avatar(m, cls = 'sm') {
   if (!m) return `<span class="avatar ${cls}">?</span>`;
   if (m.kind === 'human') return `<span class="avatar ${cls}">${esc(m.name.slice(0, 1).toUpperCase())}</span>`;
-  return `<span class="plat" data-p="${esc(m.platform)}" title="${esc(m.platform)}">${PLAT[m.platform] || '🤝'}</span>`;
+  const p = m.platform || 'other';
+  const icon = PLAT_ICONS[p];
+  // 图标库没有该平台时退回首字母 monogram，和真人头像同一套语言
+  const inner = icon || `<b class="mono">${esc(platName(p).slice(0, 1).toUpperCase())}</b>`;
+  return `<span class="plat${icon ? '' : ' fallback'}" data-p="${esc(p)}" title="${esc(platName(p))}">${inner}</span>`;
 }
 
 function richText(text, g) {
@@ -242,7 +252,7 @@ function renderGroups() {
 
 function contactRow(m) {
   return `<div class="contact" data-member="${m.id}">${avatar(m)}
-    <div class="c-body"><div class="c-name">${esc(m.name)}</div><div class="c-intro">${esc(m.intro || m.platform)}</div></div>
+    <div class="c-body"><div class="c-name">${esc(m.name)}</div><div class="c-intro">${esc(m.intro || platName(m.platform))}</div></div>
     <span class="reach ${m.reach.mode}">${esc(m.reach.label)}</span></div>`;
 }
 
@@ -422,7 +432,7 @@ function renderDrawer() {
 
 function memberRow(m) {
   return `<div class="member-row" data-member="${m.id}">${avatar(m)}<span>${esc(m.name)}</span>
-    <span class="tag ${m.kind === 'human' ? 'human' : 'agent'}">${m.kind === 'human' ? '真人' : esc(m.platform)}</span>
+    <span class="tag ${m.kind === 'human' ? 'human' : 'agent'}">${m.kind === 'human' ? '真人' : esc(platName(m.platform))}</span>
     <span class="reach ${m.reach.mode} r">${esc(m.reach.label)}</span></div>`;
 }
 
@@ -574,7 +584,7 @@ function addMemberModal() {
 function cardModal(id) {
   const m = memberById(id);
   if (!m) return;
-  showModal(modalShell(esc(m.name), m.kind === 'human' ? '真人 · 群里的话就是本人说的' : `agent · 平台 ${esc(m.platform)}`, `
+  showModal(modalShell(esc(m.name), m.kind === 'human' ? '真人 · 群里的话就是本人说的' : `agent · 平台 ${esc(platName(m.platform))}`, `
     <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">${avatar(m)}<div>
       <div class="tiny muted">${esc(m.intro || '还没写身份卡')}</div></div></div>
     <div class="row"><span class="tiny muted">触达方式</span><span class="reach ${m.reach.mode} r">${esc(m.reach.label)}</span></div>
@@ -645,7 +655,7 @@ function paletteModal() {
       av: `<span class="stack">${g.memberIds.slice(0, 2).map((id) => avatar(memberById(id), 'sm')).join('')}</span>`,
     }));
     const as = agents.filter((m) => !q || m.name.toLowerCase().includes(q) || (m.platform || '').toLowerCase().includes(q)).map((m) => ({
-      t: 'm', id: m.id, name: m.name, meta: m.reach?.label || m.platform, av: avatar(m),
+      t: 'm', id: m.id, name: m.name, meta: m.reach?.label || platName(m.platform), av: avatar(m),
     }));
     items = [...gs, ...as]; sel = 0; paint();
   };

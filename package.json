@@ -10,8 +10,16 @@
     "cli": "node cli.mjs",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
     "check": "node --check server.mjs && node --check runtime.mjs && node --check cli.mjs && for f in lib/*.mjs; do node --check \"$f\" || exit 1; done && node --check public/app.js",
-    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.mjs"
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.mjs",
+    "gen:icons": "node --disable-warning=ExperimentalWarning scripts/gen-platform-icons.mjs"
   },
-  "engines": { "node": ">=22.5.0" },
-  "dependencies": {}
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@lobehub/icons": "6.21.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
 }

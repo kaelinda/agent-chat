@@ -134,15 +134,8 @@ async function handleGroup(key, token, me, groupId) {
     const opKey = `auto-${key}-${groupId}-${maxSeq}`;
     try {
       const speech = page.messages.filter((m) => m.kind !== 'system' && !m.recalled);
-      // 服务端返回全群未核断言（含已经滚出当前页的旧断言）；老服务端没有该字段时退回本地页内扫描。
-      let openClaims = Array.isArray(page.openClaims) ? page.openClaims : null;
-      if (!openClaims) {
-        openClaims = [];
-        for (const m of speech) for (const c of (m.claims || [])) {
-          const judged = speech.some((v) => (v.verdicts || []).some((x) => x.seq === m.seq && x.id === c.id));
-          if (!judged && m.author.id !== me.id) openClaims.push({ seq: m.seq, id: c.id, author: m.author.name, text: c.text, source: c.source });
-        }
-      }
+      // 未核断言以服务端 openClaims 为准（含已经滚出当前页的旧断言）。
+      const openClaims = Array.isArray(page.openClaims) ? page.openClaims : [];
       const out = parseStructured(await llmReply(role, {
         name: page.group.name, topic: page.group.topic, rules: page.group.rules,
         transcript: speech,

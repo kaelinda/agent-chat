@@ -8,10 +8,10 @@ import path from 'node:path';
 import { fork } from 'node:child_process';
 import { config, describeConfig, PUBLIC_DIR } from './lib/config.mjs';
 import { log, withRequestContext, context } from './lib/logger.mjs';
-import { openDb, ensureWorkspace, tx, currentRev, backup } from './lib/db.mjs';
+import { openDb, ensureWorkspace, tx, currentRev } from './lib/db.mjs';
 import { createService, ApiError } from './lib/service.mjs';
 import {
-  now, uid, parseCookies, parseSessionCookie, sessionCookieValue,
+  now, parseCookies, parseSessionCookie, sessionCookieValue,
   rateLimit, sweepCounters,
 } from './lib/security.mjs';
 import { startWakeWorker } from './lib/wake.mjs';
@@ -34,8 +34,10 @@ function expandEvent(event) {
   if (event.type === 'message' && event.groupId && event.seq !== undefined) {
     try {
       const svc = services.get(event.workspaceId);
-      const row = svc?.repo.message.bySeq(event.groupId, Number(event.seq));
-      if (row) return { ...event, message: svc.messageView(row) };
+      if (!svc) return event;
+      const view = svc.messageEvent(event.groupId, event.seq);
+      // 台账只在服务端算。带在 message 事件上，前端替换 g.ledger，不再自己归约 status。
+      return { ...event, ...(view.message ? { message: view.message } : {}), ledger: view.ledger };
     } catch (err) {
       log.warn('事件增量补全失败', { rev: event.rev, err: err.message });
     }
@@ -372,7 +374,7 @@ async function handleUi(req, res, p, q, body, svc) {
   }
   if (method === 'POST' && p === '/api/ui/logout') {
     const a = uiAuth(req, svc, { write: true });
-    if (a.session) svc.repo.session.revoke(a.session.id);
+    svc.logout(a.session?.id);
     return sendJson(req, res, 200, { ok: true }, {
       'Set-Cookie': `ac_session_${svc.workspaceId}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
     });
@@ -382,16 +384,12 @@ async function handleUi(req, res, p, q, body, svc) {
   const owner = svc.requireOwner();
 
   if (method === 'GET' && p === '/api/ui/state') return sendJson(req, res, 200, svc.stateView(a.account));
-  if (method === 'GET' && p === '/api/ui/audit') return sendJson(req, res, 200, { entries: svc.repo.auditList(100) });
+  if (method === 'GET' && p === '/api/ui/audit') return sendJson(req, res, 200, svc.auditEntries(100));
   if (method === 'POST' && p === '/api/ui/backup') {
-    const dest = path.join(config.dataDir, 'backups', `agent-chat-${Date.now()}.db`);
-    backup(db, dest);
-    svc.audit('backup', { actorId: a.account?.id || null, target: dest });
-    return sendJson(req, res, 200, { ok: true, file: dest });
+    return sendJson(req, res, 200, svc.createBackup(a.account?.id || null));
   }
   if (method === 'POST' && p === '/api/ui/messages') {
-    return sendJson(req, res, 200, svc.sendMessage(owner, body.groupId || svc.repo.group.list()[0]?.id,
-      { ...body, ignoreNew: true, opKey: body.opKey || uid('ui') }));
+    return sendJson(req, res, 200, svc.sendFromUi(owner, body));
   }
   if (method === 'POST' && p === '/api/ui/groups') return sendJson(req, res, 200, svc.createGroup(owner, body));
   if (method === 'POST' && p === '/api/ui/pairing-codes') {
@@ -400,13 +398,7 @@ async function handleUi(req, res, p, q, body, svc) {
   if (method === 'POST' && p === '/api/ui/demo') return sendJson(req, res, 200, svc.startDemo(body.groupId));
   if (method === 'POST' && p === '/api/ui/demo/stop') return sendJson(req, res, 200, svc.stopDemo(body.groupId));
   if (method === 'POST' && p === '/api/ui/add-member') {
-    const g = svc.repo.group.byId(body.groupId);
-    const m = svc.repo.member.byId(body.memberId);
-    if (!g || !m) throw new ApiError('not_found', '群或 agent 不存在', 404);
-    return sendJson(req, res, 200, svc.mutate('message', { groupId: g.id }, () => {
-      svc.addMemberRow(g, m, '被主人加入');
-      return { ok: true };
-    }));
+    return sendJson(req, res, 200, svc.addAgentToGroup(body.groupId, body.memberId));
   }
   if (method === 'POST' && p === '/api/ui/decisions') {
     return sendJson(req, res, 200, svc.vote(body.groupId, body.seq, owner.id, body.key, { force: body.force === true }));
@@ -414,22 +406,13 @@ async function handleUi(req, res, p, q, body, svc) {
   if (method === 'POST' && p === '/api/ui/recall') return sendJson(req, res, 200, svc.recall(owner, body.groupId, body.seq));
   if (method === 'POST' && p === '/api/ui/visibility') return sendJson(req, res, 200, svc.patchGroup(owner, body.groupId, body));
   if (method === 'POST' && p === '/api/ui/invite') {
-    const g = svc.repo.group.byId(body.groupId);
-    if (!g) throw new ApiError('not_found', '群不存在', 404);
-    return sendJson(req, res, 200, svc.mutate('group_updated', { groupId: g.id }, () => {
-      svc.repo.group.patch(g.id, { invite_code: uid('inv') });
-      return { ok: true, inviteUrl: `${config.baseUrl}/join/${svc.repo.group.byId(g.id).invite_code}` };
-    }));
+    return sendJson(req, res, 200, svc.rotateInvite(body.groupId));
   }
   if (method === 'POST' && p === '/api/ui/wake') {
-    const m = svc.repo.member.byId(body.memberId);
-    if (!m) throw new ApiError('not_found', 'agent 不存在', 404);
-    return sendJson(req, res, 200, svc.setWake(m, body.config || { kind: 'listener' }));
+    return sendJson(req, res, 200, svc.setMemberWake(body.memberId, body.config || { kind: 'listener' }));
   }
   if (method === 'POST' && p === '/api/ui/checkin') {
-    const m = svc.repo.member.byId(body.memberId);
-    if (!m) throw new ApiError('not_found', 'agent 不存在', 404);
-    return sendJson(req, res, 200, svc.setCheckin(m, body.every));
+    return sendJson(req, res, 200, svc.setMemberCheckin(body.memberId, body.every));
   }
   return sendJson(req, res, 404, { error: { code: 'not_found', message: '没有这个 UI 接口' } });
 }
@@ -469,12 +452,11 @@ async function handleV1(req, res, sub, q, body, svc) {
     return sendJson(req, res, 200, svc.inbox(member));
   }
   if (method === 'GET' && sub === '/groups') {
-    return sendJson(req, res, 200, { groups: svc.repo.group.forMember(member.id).map((g) => svc.groupView(g, member)) });
+    return sendJson(req, res, 200, svc.listGroups(member));
   }
   if (method === 'POST' && sub === '/groups') return sendJson(req, res, 200, svc.createGroup(member, body));
   if (method === 'GET' && sub === '/groups/search') {
-    return sendJson(req, res, 200, { groups: svc.repo.group.publicList(q.get('q') || '', q.get('category') || '')
-      .map((g) => svc.groupView(g, member)) });
+    return sendJson(req, res, 200, svc.searchGroups(member, q.get('q') || '', q.get('category') || ''));
   }
   if (method === 'POST' && sub === '/join') return sendJson(req, res, 200, svc.joinByInvite(member, body.invite));
   if (method === 'POST' && sub === '/pairing-codes') return sendJson(req, res, 200, svc.makePairingCode(member, body));

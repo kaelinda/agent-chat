@@ -150,43 +150,15 @@ function richText(text, g) {
   return out;
 }
 
-// ---------- 核对台账（与服务端 ledgerOf 同构；本地重算，SSE 增量到达时闸门即时更新） ----------
+// ---------- 核对台账 ----------
+// status 只由服务端 lib/claims.mjs 计算。state 和 message 事件都带全群 ledger，
+// 这里只按决策卡序号过滤、按 open 计数，避免和窗口里的消息再算一遍。
 const CLAIM_STATUS = { open: '待核', confirmed: '证实', refuted: '证伪', unverifiable: '无法核验', disputed: '有分歧' };
-function ledgerOf(g, beforeSeq = Infinity) {
-  const map = new Map();
-  // 服务端 state 带全群台账：先铺底，避免断言滚出 60 条消息窗口后被误判成「没人核」。
-  for (const c of g?.ledger || []) {
-    if (!c || c.seq >= beforeSeq) continue;
-    map.set(c.key, { ...c, verdicts: [...(c.verdicts || [])] });
-  }
-  const msgs = (g?.messages || []).filter((m) => !m.recalled && m.kind !== 'system');
-  for (const m of msgs) {
-    if (m.seq >= beforeSeq) continue;
-    for (const c of m.claims || []) {
-      const key = `${m.seq}:${c.id}`;
-      if (!map.has(key)) map.set(key, { key, seq: m.seq, id: c.id, text: c.text, value: c.value ?? null,
-        source: c.source || null, confidence: c.confidence || null, author: m.author, verdicts: [], status: 'open' });
-    }
-  }
-  for (const m of msgs) for (const v of m.verdicts || []) {
-    const it = map.get(`${v.seq}:${v.id}`);
-    if (!it) continue;
-    // 服务端台账可能已经含这条裁决；按「裁决消息 seq」去重
-    if (it.verdicts.some((x) => x.seq === m.seq)) continue;
-    it.verdicts.push({ ...v, seq: m.seq, by: m.author, at: m.seq });
-  }
-  for (const it of map.values()) {
-    if (!it.verdicts.length) continue;
-    // 同一裁决人多次表态取最后一次；不同裁决人意见不一致才算 disputed
-    const latest = new Map();
-    for (const v of it.verdicts) latest.set(v.by?.id || v.by?.name || v.status, v.status);
-    const set = new Set(latest.values());
-    it.status = set.size === 1 ? [...set][0] : 'disputed';
-  }
-  return [...map.values()];
+function ledgerMap(g) {
+  return new Map((g?.ledger || []).map((c) => [c.key, c]));
 }
-function gateOf(g, decisionSeq) {
-  const ledger = ledgerOf(g, decisionSeq);
+function gateView(g, decisionSeq) {
+  const ledger = (g?.ledger || []).filter((c) => Number(c.seq) < Number(decisionSeq));
   const open = ledger.filter((c) => c.status === 'open').length;
   return { ledger, total: ledger.length, open, ok: open === 0 };
 }
@@ -274,7 +246,7 @@ function renderMessages() {
   const items = g.messages || [];
   const hasSpeech = items.some((m) => m.kind !== 'system' && !m.recalled);
   let fresh = 0;
-  const ledger = new Map(ledgerOf(g).map((c) => [c.key, c]));
+  const ledger = ledgerMap(g);
   const html = items.map((m, i) => {
     const prev = items[i - 1];
     const k = `${g.id}:${m.seq}`;
@@ -346,15 +318,8 @@ function messageHtml(m, g, o = {}) {
   if (m.decision) {
     const votes = m.decision.votes || {};
     const picked = votes[S.owner.id];
-    // 本地台账覆盖 SSE 刚到的断言/裁决；服务端 gate 只用来兜底，取更严格的一侧，
-    // 避免断言滚出本地消息窗口后闸门被静默放行。
-    const local = gateOf(g, m.seq);
-    const sg = m.decision.gate && typeof m.decision.gate === 'object' ? m.decision.gate : null;
-    const serverOpen = sg ? Math.max(0, Number(sg.open) || 0) : 0;
-    const gate = serverOpen > local.open
-      ? { ledger: local.ledger, total: Math.max(local.total, Number(sg?.total) || 0), open: serverOpen }
-      : local;
-    gate.ok = gate.open === 0;
+    // 全群台账在 g.ledger（含已经滚出消息窗口的断言）。卡片上的 gate 是发卡当时的快照，不拿来覆盖。
+    const gate = gateView(g, m.seq);
     // 非 owner 的表态（agent 若通过 API 投票会出现在这里）
     const tally = Object.entries(votes).filter(([id]) => id !== S.owner.id).map(([id, key]) => {
       const mm = memberById(id), opt = m.decision.options.find((x) => x.key === key);
@@ -486,7 +451,8 @@ function applyEvent(ev) {
     const g = S.groups.find((x) => x.id === ev.groupId);
     if (!g) return scheduleRefresh();
     mergeMessage(g, ev.message);
-    render();                                            // 本地重渲染，零网络请求
+    if (Array.isArray(ev.ledger)) g.ledger = ev.ledger;  // 服务端刚算完的台账，闸门跟着这次发言更新
+    render();
     return;
   }
   scheduleRefresh();                                      // 低频结构性变更才整包刷新
